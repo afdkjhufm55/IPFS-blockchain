@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Circuit Simulator - Smart Shredder</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Load OrbitControls -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0f172a; color: white; font-family: sans-serif; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        #ui-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(15, 23, 42, 0.9);
+            padding: 20px;
+            border-radius: 12px;
+            border: 1px solid #3b82f6;
+            backdrop-filter: blur(10px);
+            width: 90%;
+            max-width: 700px;
+            text-align: center;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
+        #status-display {
+            font-family: monospace;
+            background: #020617;
+            color: #10b981;
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            font-size: 16px;
+            border: 1px solid #10b981;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-weight: bold;
+        }
+        button {
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-panel">
+        <h2 class="text-2xl font-bold mb-1 text-blue-400">EC Architecture & Signal Flow</h2>
+        <p class="text-sm text-gray-400 mb-4">Interactive Topology • Drag to rotate • Scroll to zoom</p>
+        
+        <div id="status-display">System Idle: Awaiting Biometric</div>
+        
+        <div class="flex flex-wrap gap-3 justify-center">
+            <button id="btn-scan" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 rounded font-bold transition-all shadow-[0_0_15px_rgba(37,99,235,0.5)]">1. Auth Fingerprint</button>
+            <button id="btn-laptop" class="px-5 py-2 bg-purple-600 hover:bg-purple-500 rounded font-bold transition-all shadow-[0_0_15px_rgba(147,51,234,0.5)] opacity-50 cursor-not-allowed" disabled>2. Remote DB Approve</button>
+            <button id="btn-reset" class="px-5 py-2 bg-slate-700 hover:bg-slate-600 border border-slate-500 rounded font-bold transition-all">Reset Circuit</button>
+        </div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script>
+        let scene, camera, renderer, controls;
+        let motor, scannerGlow, cameraFlash, relayLED;
+        let isMotorRunning = false;
+        
+        // Animation variables
+        let curves = {};
+        let activePackets = [];
+        let systemState = 'IDLE';
+
+        window.onload = function() {
+            initThreeJS();
+            setupUI();
+            animate();
+        };
+
+        function initThreeJS() {
+            const container = document.getElementById('canvas-container');
+
+            // Scene setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0f172a); 
+
+            // Grid and Axes
+            const gridHelper = new THREE.GridHelper(25, 25, 0x334155, 0x1e293b);
+            scene.add(gridHelper);
+
+            // Camera setup
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 12, 18);
+
+            // Renderer setup
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambientLight);
+            
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(10, 20, 10);
+            dirLight.castShadow = true;
+            scene.add(dirLight);
+            
+            const spotLight = new THREE.SpotLight(0x3b82f6, 1);
+            spotLight.position.set(0, 15, 0);
+            spotLight.angle = Math.PI/4;
+            scene.add(spotLight);
+
+            // Controls
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI / 2 - 0.1; 
+
+            buildCircuitComponents();
+
+            // Handle resize
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function createTextLabel(text, x, y, z) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 64;
+            const context = canvas.getContext('2d');
+            context.fillStyle = 'rgba(15, 23, 42, 0.8)';
+            context.roundRect(0, 0, 256, 64, 10);
+            context.fill();
+            context.strokeStyle = '#3b82f6';
+            context.lineWidth = 2;
+            context.stroke();
+            
+            context.font = 'bold 24px Arial';
+            context.fillStyle = '#ffffff';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            context.fillText(text, 128, 32);
+            
+            const texture = new THREE.CanvasTexture(canvas);
+            const spriteMaterial = new THREE.SpriteMaterial({ map: texture });
+            const sprite = new THREE.Sprite(spriteMaterial);
+            sprite.position.set(x, y, z);
+            sprite.scale.set(4, 1, 1);
+            scene.add(sprite);
+        }
+
+        function createBox(w, h, d, color, x, y, z, emissive = 0x000000) {
+            const geometry = new THREE.BoxGeometry(w, h, d);
+            const material = new THREE.MeshStandardMaterial({ 
+                color: color, 
+                roughness: 0.7, 
+                metalness: 0.3,
+                emissive: emissive,
+                emissiveIntensity: 0.5
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(x, y + h/2, z); 
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+            return mesh;
+        }
+
+        function createCylinder(rT, rB, h, color, x, y, z, rotX = 0) {
+            const geometry = new THREE.CylinderGeometry(rT, rB, h, 32);
+            const material = new THREE.MeshStandardMaterial({ color: color, roughness: 0.5, metalness: 0.8 });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(x, y + h/2, z);
+            mesh.rotation.x = rotX;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+            return mesh;
+        }
+
+        function drawWire(startVec, endVec, color, curveName) {
+            const material = new THREE.LineBasicMaterial({ color: color, linewidth: 3 });
+            
+            const midPoint = new THREE.Vector3().addVectors(startVec, endVec).multiplyScalar(0.5);
+            midPoint.y += 1.0; // Arch up more
+
+            const curve = new THREE.QuadraticBezierCurve3(startVec, midPoint, endVec);
+            if(curveName) curves[curveName] = curve;
+
+            const points = curve.getPoints(30);
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            
+            const line = new THREE.Line(geometry, material);
+            scene.add(line);
+        }
+
+        function spawnDataPacket(curveName, color, speed, onComplete) {
+            if (!curves[curveName]) return;
+            
+            const geometry = new THREE.SphereGeometry(0.2, 16, 16);
+            const material = new THREE.MeshBasicMaterial({ color: color });
+            const sphere = new THREE.Mesh(geometry, material);
+            scene.add(sphere);
+            
+            activePackets.push({
+                mesh: sphere,
+                curve: curves[curveName],
+                progress: 0,
+                speed: speed,
+                onComplete: onComplete
+            });
+        }
+
+        function buildCircuitComponents() {
+            // 1. Central Processor (Pi)
+            createBox(4.5, 0.2, 3, 0x15803d, 0, 0, 0); 
+            createBox(1, 0.3, 1, 0x111111, -0.5, 0.2, 0); 
+            createBox(3, 0.5, 0.3, 0x333333, 0, 0.2, -1.2); 
+            createTextLabel("Raspberry Pi (Logic Node)", 0, 1.5, 0);
+
+            // 2. Scanner (Left Front)
+            createBox(1.5, 0.3, 2, 0x1e293b, -5, 0, 4);
+            scannerGlow = createBox(1, 0.1, 1.2, 0x000000, -5, 0.3, 4); 
+            createTextLabel("Biometric UART", -5, 1.5, 4);
+
+            // 3. Camera (Left Back)
+            createBox(1.2, 0.1, 1.2, 0x15803d, -5, 0, -3);
+            cameraFlash = createCylinder(0.2, 0.2, 0.1, 0x222222, -5, 0.5, -3, Math.PI/2);
+            cameraFlash.rotation.x = 0; 
+            createTextLabel("Pi Camera (CSI)", -5, 1.5, -3);
+
+            // 4. Laptop/Database (Back Center)
+            createBox(3, 0.2, 2, 0x64748b, 0, 0, -6); // Keyboard
+            createBox(3, 2, 0.2, 0x0f172a, 0, 0.2, -7); // Screen
+            createBox(2.8, 1.8, 0.05, 0x3b82f6, 0, 0.3, -6.88, 0x1d4ed8); // Display
+            createTextLabel("Remote DB Server", 0, 3, -6.5);
+
+            // 5. Relay (Right Front)
+            createBox(2, 0.2, 1.5, 0xb91c1c, 4, 0, 3);
+            createBox(1, 0.6, 0.8, 0x2563eb, 4, 0.2, 3);
+            relayLED = createCylinder(0.1, 0.1, 0.2, 0x220000, 3.3, 0.2, 3.5);
+            createTextLabel("5V Relay Switch", 4, 1.5, 3);
+
+            // 6. Motor (Right Back)
+            motor = createCylinder(1.5, 1.5, 3.5, 0x94a3b8, 6, 1.5, -1, Math.PI/2);
+            const shaft = createCylinder(0.3, 0.3, 4.5, 0x475569, 6, 1.5, -1, Math.PI/2);
+            motor.add(shaft); 
+            createTextLabel("AC Shredder Motor", 6, 3.5, -1);
+
+            // --- WIRING PATHS ---
+            const piLeft = new THREE.Vector3(-2, 0.2, 0);
+            const piRight = new THREE.Vector3(2, 0.2, 0);
+            const piBack = new THREE.Vector3(0, 0.2, -1.5);
+            
+            // Scanner -> Pi
+            drawWire(new THREE.Vector3(-4.5, 0.1, 4), piLeft, 0xff0000); 
+            drawWire(new THREE.Vector3(-4.5, 0.1, 4.2), new THREE.Vector3(-2, 0.2, 0.2), 0x000000); 
+            drawWire(new THREE.Vector3(-4.5, 0.1, 4.4), new THREE.Vector3(-2, 0.2, 0.4), 0xffff00, 'scannerData'); 
+            
+            // Camera -> Pi
+            drawWire(new THREE.Vector3(-4.5, 0.1, -3), new THREE.Vector3(-2, 0.2, -1), 0xffffff, 'camData');
+
+            // Pi -> Laptop (Wireless sim via blue line)
+            drawWire(piBack, new THREE.Vector3(0, 0.1, -5.5), 0x3b82f6, 'wifiData');
+
+            // Laptop -> Pi (Return signal)
+            drawWire(new THREE.Vector3(0.5, 0.1, -5.5), new THREE.Vector3(0.5, 0.2, -1.5), 0x8b5cf6, 'wifiReturn');
+
+            // Pi -> Relay
+            drawWire(piRight, new THREE.Vector3(3.2, 0.1, 3), 0xffa500, 'relaySignal'); 
+            drawWire(new THREE.Vector3(2, 0.2, -0.2), new THREE.Vector3(3.2, 0.1, 2.8), 0x000000); 
+
+            // Relay -> Motor
+            drawWire(new THREE.Vector3(4.8, 0.1, 3), new THREE.Vector3(6, 1.5, 0.5), 0xff0000, 'highVoltage'); 
+        }
+
+        function updateStatus(text, color) {
+            const display = document.getElementById('status-display');
+            display.innerText = text;
+            display.style.color = color;
+            display.style.borderColor = color;
+        }
+
+        function setupUI() {
+            const btnScan = document.getElementById('btn-scan');
+            const btnLaptop = document.getElementById('btn-laptop');
+            const btnReset = document.getElementById('btn-reset');
+
+            btnScan.addEventListener('click', () => {
+                if (systemState === 'IDLE') {
+                    systemState = 'SCANNED';
+                    btnScan.classList.add('opacity-50', 'cursor-not-allowed');
+                    btnScan.disabled = true;
+                    
+                    scannerGlow.material.color.setHex(0x10b981);
+                    updateStatus('Auth Success -> Processing BioData', '#10b981');
+
+                    // Packet 1: Scanner to Pi
+                    spawnDataPacket('scannerData', 0xffff00, 0.03, () => {
+                        
+                        updateStatus('Triggering Camera Capture...', '#3b82f6');
+                        cameraFlash.material.color.setHex(0xffffff);
+                        cameraFlash.material.emissive.setHex(0xffffff);
+                        
+                        setTimeout(() => {
+                            cameraFlash.material.color.setHex(0x222222);
+                            cameraFlash.material.emissive.setHex(0x000000);
+                            
+                            // Packet 2: Camera to Pi
+                            spawnDataPacket('camData', 0xffffff, 0.03, () => {
+                                updateStatus('Image Buffered. Transmitting via WiFi...', '#3b82f6');
+                                
+                                // Packet 3: Pi to Laptop
+                                spawnDataPacket('wifiData', 0x3b82f6, 0.02, () => {
+                                    systemState = 'PENDING_APPROVAL';
+                                    updateStatus('Data Encrypted. Awaiting Remote Approval.', '#eab308');
+                                    btnLaptop.disabled = false;
+                                    btnLaptop.classList.remove('opacity-50', 'cursor-not-allowed');
+                                });
+                            });
+                        }, 300);
+                    });
+                }
+            });
+
+            btnLaptop.addEventListener('click', () => {
+                if (systemState === 'PENDING_APPROVAL') {
+                    systemState = 'SHREDDING';
+                    btnLaptop.disabled = true;
+                    btnLaptop.classList.add('opacity-50', 'cursor-not-allowed');
+                    
+                    updateStatus('Server Verified -> Sending Execute Command', '#8b5cf6');
+                    
+                    // Packet 4: Laptop to Pi
+                    spawnDataPacket('wifiReturn', 0x8b5cf6, 0.02, () => {
+                        updateStatus('Command Received -> Triggering Relay', '#ef4444');
+                        
+                        // Packet 5: Pi to Relay
+                        spawnDataPacket('relaySignal', 0xffa500, 0.05, () => {
+                            
+                            relayLED.material.color.setHex(0xff0000);
+                            relayLED.material.emissive.setHex(0xff0000);
+                            updateStatus('CIRCUIT CLOSED: SHREDDER ACTIVE', '#ef4444');
+                            
+                            // Visual high voltage flow
+                            setInterval(() => {
+                                if(isMotorRunning) spawnDataPacket('highVoltage', 0xff0000, 0.1, ()=>{});
+                            }, 500);
+
+                            isMotorRunning = true;
+                        });
+                    });
+                }
+            });
+
+            btnReset.addEventListener('click', () => {
+                systemState = 'IDLE';
+                isMotorRunning = false;
+                
+                // Clear active packets
+                activePackets.forEach(p => scene.remove(p.mesh));
+                activePackets = [];
+
+                scannerGlow.material.color.setHex(0x000000);
+                relayLED.material.color.setHex(0x220000);
+                relayLED.material.emissive.setHex(0x000000);
+                
+                updateStatus('System Idle: Awaiting Biometric', '#10b981');
+                btnScan.disabled = false;
+                btnScan.classList.remove('opacity-50', 'cursor-not-allowed');
+                btnLaptop.disabled = true;
+                btnLaptop.classList.add('opacity-50', 'cursor-not-allowed');
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+
+            // Animate Data Packets
+            for (let i = activePackets.length - 1; i >= 0; i--) {
+                let packet = activePackets[i];
+                packet.progress += packet.speed;
+                
+                if (packet.progress >= 1) {
+                    scene.remove(packet.mesh);
+                    if (packet.onComplete) packet.onComplete();
+                    activePackets.splice(i, 1);
+                } else {
+                    const point = packet.curve.getPoint(packet.progress);
+                    packet.mesh.position.copy(point);
+                }
+            }
+
+            if (isMotorRunning && motor) {
+                motor.rotation.y += 0.3; 
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>

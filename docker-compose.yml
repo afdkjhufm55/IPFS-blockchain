@@ -1,0 +1,36 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: idp-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    restart: unless-stopped
+
+  ganache:
+    image: trufflesuite/ganache:latest
+    container_name: idp-ganache
+    ports:
+      - "8545:8545"
+    command: ["--wallet.seed", "cpl-secure-seed", "--chain.networkId", "1337"]
+    restart: unless-stopped
+
+  ipfs:
+    image: ipfs/kubo:latest
+    container_name: idp-ipfs
+    ports:
+      - "5001:5001"   # API Port
+      - "8080:8080"   # Gateway Port
+      - "4001:4001"   # Swarm Port
+    volumes:
+      - ipfs-staging:/export
+      - ipfs-data:/data/ipfs
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+  ipfs-staging:
+  ipfs-data:

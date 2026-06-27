@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web3 Document Vault</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-white min-h-screen p-10 font-sans">
+
+    <div class="max-w-5xl mx-auto space-y-8">
+        <div class="text-center">
+            <h1 class="text-4xl font-bold text-blue-400 mb-2">Decentralized Document Vault</h1>
+            <p class="text-slate-400">Secure your files on IPFS and prove ownership on the Ethereum Blockchain.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            
+            <div class="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
+                <h2 class="text-2xl font-semibold mb-4 text-emerald-400">1. Secure a Document</h2>
+                <form id="uploadForm" class="space-y-4">
+                    <div class="border-2 border-dashed border-slate-600 rounded-lg p-6 text-center hover:border-emerald-400 transition-colors">
+                        <input type="file" id="documentInput" name="document" required class="w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-emerald-400 file:text-slate-900 hover:file:bg-emerald-500 cursor-pointer"/>
+                    </div>
+                    <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-600 text-slate-900 font-bold py-3 px-4 rounded-lg transition-colors">
+                        Upload to Web3
+                    </button>
+                </form>
+                <div id="uploadStatus" class="mt-4 text-sm hidden p-3 rounded bg-slate-900 border border-slate-700 break-words"></div>
+            </div>
+
+            <div class="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
+                <h2 class="text-2xl font-semibold mb-4 text-blue-400">2. Verify a Document</h2>
+                <form id="verifyForm" class="space-y-4">
+                    <div>
+                        <input type="text" id="hashInput" placeholder="Enter IPFS Hash (Qm...)" required class="w-full bg-slate-900 border border-slate-600 rounded-lg p-3 text-white placeholder-slate-500 focus:outline-none focus:border-blue-400">
+                    </div>
+                    <button type="submit" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded-lg transition-colors">
+                        Check Blockchain
+                    </button>
+                </form>
+                <div id="verifyStatus" class="mt-4 text-sm hidden p-3 rounded bg-slate-900 border border-slate-700 break-words space-y-2"></div>
+            </div>
+        </div>
+
+        <div class="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg mt-8">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-2xl font-semibold text-purple-400">3. Document History</h2>
+                <button onclick="loadHistory()" class="text-sm bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded transition-colors">↻ Refresh</button>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm text-slate-400">
+                    <thead class="text-xs text-slate-300 uppercase bg-slate-900">
+                        <tr>
+                            <th class="px-4 py-3 rounded-tl-lg">File Name</th>
+                            <th class="px-4 py-3">IPFS Hash</th>
+                            <th class="px-4 py-3">Upload Date</th>
+                            <th class="px-4 py-3 rounded-tr-lg">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyTableBody">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:3000/api/documents';
+        const IPFS_GATEWAY = 'http://localhost:8080/ipfs/';
+
+        // --- UPLOAD LOGIC ---
+        document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const statusDiv = document.getElementById('uploadStatus');
+            const fileInput = document.getElementById('documentInput');
+            
+            statusDiv.classList.remove('hidden', 'text-red-400', 'text-emerald-400');
+            statusDiv.innerHTML = '⏳ Encrypting and sending to IPFS & Blockchain...';
+
+            const formData = new FormData();
+            formData.append('document', fileInput.files[0]);
+
+            try {
+                const response = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Upload failed');
+                
+                statusDiv.classList.add('text-emerald-400');
+                statusDiv.innerHTML = `
+                    <strong>✅ Success!</strong><br>
+                    IPFS Hash: <span class="text-white select-all">${data.ipfsHash}</span><br>
+                    <a href="${IPFS_GATEWAY}${data.ipfsHash}" target="_blank" class="text-blue-400 hover:underline mt-2 inline-block">🔗 View File on IPFS</a>
+                `;
+                fileInput.value = ''; 
+                loadHistory(); // Auto-refresh table
+            } catch (err) {
+                statusDiv.classList.add('text-red-400');
+                statusDiv.innerHTML = `❌ Error: ${err.message}`;
+            }
+        });
+
+        // --- VERIFY LOGIC ---
+        document.getElementById('verifyForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const statusDiv = document.getElementById('verifyStatus');
+            const hash = document.getElementById('hashInput').value.trim();
+            
+            statusDiv.classList.remove('hidden', 'text-red-400', 'text-blue-400');
+            statusDiv.innerHTML = '⏳ Querying the blockchain...';
+
+            try {
+                const response = await fetch(`${API_BASE}/verify/${hash}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.message || data.error || 'Verification failed');
+
+                statusDiv.classList.add('text-blue-400');
+                statusDiv.innerHTML = `
+                    <strong>✅ Verified Authentic</strong><br>
+                    <span class="text-slate-400">Uploader:</span> <span class="text-white text-xs">${data.uploader}</span><br>
+                    <span class="text-slate-400">Timestamp:</span> <span class="text-white">${data.uploadDate}</span><br>
+                    <a href="${IPFS_GATEWAY}${data.ipfsHash}" target="_blank" class="text-emerald-400 hover:underline mt-2 inline-block">🔗 View File on IPFS</a>
+                `;
+            } catch (err) {
+                statusDiv.classList.add('text-red-400');
+                statusDiv.innerHTML = `❌ Error: ${err.message}`;
+            }
+        });
+
+        // --- HISTORY LOGIC ---
+        async function loadHistory() {
+            const tbody = document.getElementById('historyTableBody');
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4">Loading history...</td></tr>';
+            
+            try {
+                const response = await fetch(`${API_BASE}/history`);
+                const documents = await response.json();
+                
+                tbody.innerHTML = ''; // Clear loading text
+                
+                if (documents.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-slate-500">No documents found.</td></tr>';
+                    return;
+                }
+
+                documents.forEach(doc => {
+                    const date = new Date(doc.uploadDate).toLocaleString();
+                    const shortHash = doc.ipfsHash.substring(0, 8) + '...' + doc.ipfsHash.slice(-6);
+                    
+                    const row = `
+                        <tr class="border-b border-slate-700 hover:bg-slate-700/50 transition-colors">
+                            <td class="px-4 py-3 font-medium text-white">${doc.fileName}</td>
+                            <td class="px-4 py-3 font-mono text-xs select-all" title="${doc.ipfsHash}">${shortHash}</td>
+                            <td class="px-4 py-3 text-xs">${date}</td>
+                            <td class="px-4 py-3">
+                                <a href="${IPFS_GATEWAY}${doc.ipfsHash}" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline text-xs bg-blue-400/10 px-2 py-1 rounded">View File</a>
+                            </td>
+                        </tr>
+                    `;
+                    tbody.innerHTML += row;
+                });
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="4" class="text-center py-4 text-red-400">Failed to load history.</td></tr>`;
+            }
+        }
+
+        // Load history on page load
+        window.onload = loadHistory;
+    </script>
+</body>
+</html>
