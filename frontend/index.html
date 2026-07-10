@@ -16,11 +16,16 @@
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
             
+            <!-- Upload Panel -->
             <div class="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
                 <h2 class="text-2xl font-semibold mb-4 text-emerald-400">1. Secure a Document</h2>
                 <form id="uploadForm" class="space-y-4">
                     <div class="border-2 border-dashed border-slate-600 rounded-lg p-6 text-center hover:border-emerald-400 transition-colors">
                         <input type="file" id="documentInput" name="document" required class="w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-emerald-400 file:text-slate-900 hover:file:bg-emerald-500 cursor-pointer"/>
+                    </div>
+                    <div>
+                        <label for="tagsInput" class="block text-sm text-slate-400 mb-1">Tags (comma-separated, optional)</label>
+                        <input type="text" id="tagsInput" name="tags" placeholder="e.g. invoice, legal, 2026" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-3 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 text-sm">
                     </div>
                     <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-600 text-slate-900 font-bold py-3 px-4 rounded-lg transition-colors">
                         Upload to Web3
@@ -29,6 +34,7 @@
                 <div id="uploadStatus" class="mt-4 text-sm hidden p-3 rounded bg-slate-900 border border-slate-700 break-words"></div>
             </div>
 
+            <!-- Verify Panel -->
             <div class="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
                 <h2 class="text-2xl font-semibold mb-4 text-blue-400">2. Verify a Document</h2>
                 <form id="verifyForm" class="space-y-4">
@@ -43,24 +49,55 @@
             </div>
         </div>
 
+        <!-- History Panel -->
         <div class="bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg mt-8">
             <div class="flex justify-between items-center mb-4">
                 <h2 class="text-2xl font-semibold text-purple-400">3. Document History</h2>
-                <button onclick="loadHistory()" class="text-sm bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded transition-colors">↻ Refresh</button>
+                <button onclick="clearSearchAndRefresh()" class="text-sm bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded transition-colors">↻ Refresh</button>
             </div>
+
+            <!-- Tag Search Bar -->
+            <div class="flex flex-col sm:flex-row gap-3 mb-4">
+                <!-- Filename search -->
+                <div class="flex-1 flex gap-2 items-start">
+                    <div class="flex-1">
+                        <input type="text" id="searchNameInput" placeholder="Search by filename..." class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-400 text-sm">
+                        <p id="nameValidationMsg" class="text-red-400 text-xs mt-1 hidden">Please enter a filename to search</p>
+                    </div>
+                    <button onclick="searchByName()" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold px-4 py-2 rounded-lg text-sm transition-colors whitespace-nowrap">
+                        Search Name
+                    </button>
+                </div>
+                <!-- Tag search -->
+                <div class="flex-1 flex gap-2 items-start">
+                    <div class="flex-1">
+                        <input type="text" id="searchTagsInput" placeholder="Search by tags, e.g. invoice, legal" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-2 text-white placeholder-slate-500 focus:outline-none focus:border-purple-400 text-sm">
+                        <p id="searchValidationMsg" class="text-red-400 text-xs mt-1 hidden">Please enter at least one tag to search</p>
+                    </div>
+                    <button onclick="searchByTags()" class="bg-purple-500 hover:bg-purple-600 text-white font-semibold px-4 py-2 rounded-lg text-sm transition-colors whitespace-nowrap">
+                        Search Tags
+                    </button>
+                </div>
+                <!-- Clear -->
+                <button id="clearSearchBtn" onclick="clearSearchAndRefresh()" class="hidden bg-slate-600 hover:bg-slate-500 text-white font-semibold px-4 py-2 rounded-lg text-sm transition-colors whitespace-nowrap self-start">
+                    Clear
+                </button>
+            </div>
+
             <div class="overflow-x-auto">
-                <table class="w-full text-left text-sm text-slate-400">
+                <table id="historyTable" class="w-full text-left text-sm text-slate-400">
                     <thead class="text-xs text-slate-300 uppercase bg-slate-900">
                         <tr>
                             <th class="px-4 py-3 rounded-tl-lg">File Name</th>
                             <th class="px-4 py-3">IPFS Hash</th>
                             <th class="px-4 py-3">Upload Date</th>
+                            <th class="px-4 py-3">Tags</th>
                             <th class="px-4 py-3 rounded-tr-lg">Action</th>
                         </tr>
                     </thead>
-                    <tbody id="historyTableBody">
-                        </tbody>
+                    <tbody id="historyTableBody"></tbody>
                 </table>
+                <div id="historyMessage" class="hidden py-6 text-center text-slate-500 text-sm"></div>
             </div>
         </div>
     </div>
@@ -74,26 +111,35 @@
             e.preventDefault();
             const statusDiv = document.getElementById('uploadStatus');
             const fileInput = document.getElementById('documentInput');
-            
+            const tagsInput = document.getElementById('tagsInput');
+
             statusDiv.classList.remove('hidden', 'text-red-400', 'text-emerald-400');
             statusDiv.innerHTML = '⏳ Encrypting and sending to IPFS & Blockchain...';
+            statusDiv.classList.remove('hidden');
 
             const formData = new FormData();
             formData.append('document', fileInput.files[0]);
+            formData.append('tags', tagsInput.value);
 
             try {
                 const response = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData });
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Upload failed');
-                
+
+                const tagsDisplay = data.tags && data.tags.length > 0
+                    ? `<br>Tags: <span class="text-white">${data.tags.join(', ')}</span>`
+                    : '';
+
                 statusDiv.classList.add('text-emerald-400');
                 statusDiv.innerHTML = `
                     <strong>✅ Success!</strong><br>
-                    IPFS Hash: <span class="text-white select-all">${data.ipfsHash}</span><br>
+                    IPFS Hash: <span class="text-white select-all">${data.ipfsHash}</span>
+                    ${tagsDisplay}<br>
                     <a href="${IPFS_GATEWAY}${data.ipfsHash}" target="_blank" class="text-blue-400 hover:underline mt-2 inline-block">🔗 View File on IPFS</a>
                 `;
-                fileInput.value = ''; 
-                loadHistory(); // Auto-refresh table
+                fileInput.value = '';
+                tagsInput.value = '';
+                loadHistory();
             } catch (err) {
                 statusDiv.classList.add('text-red-400');
                 statusDiv.innerHTML = `❌ Error: ${err.message}`;
@@ -105,9 +151,10 @@
             e.preventDefault();
             const statusDiv = document.getElementById('verifyStatus');
             const hash = document.getElementById('hashInput').value.trim();
-            
+
             statusDiv.classList.remove('hidden', 'text-red-400', 'text-blue-400');
             statusDiv.innerHTML = '⏳ Querying the blockchain...';
+            statusDiv.classList.remove('hidden');
 
             try {
                 const response = await fetch(`${API_BASE}/verify/${hash}`);
@@ -127,41 +174,160 @@
             }
         });
 
-        // --- HISTORY LOGIC ---
+        // --- HISTORY RENDERING ---
+        function renderHistory(documents) {
+            const tbody = document.getElementById('historyTableBody');
+            const table = document.getElementById('historyTable');
+            const msgDiv = document.getElementById('historyMessage');
+
+            tbody.innerHTML = '';
+            msgDiv.classList.add('hidden');
+            msgDiv.textContent = '';
+            table.classList.remove('hidden');
+
+            if (documents.length === 0) {
+                table.classList.add('hidden');
+                msgDiv.classList.remove('hidden');
+                msgDiv.textContent = 'No documents found for the given tags';
+                return;
+            }
+
+            documents.forEach(doc => {
+                const date = new Date(doc.uploadDate).toLocaleString();
+                const shortHash = doc.ipfsHash.substring(0, 8) + '...' + doc.ipfsHash.slice(-6);
+                const tagsDisplay = doc.tags && doc.tags.length > 0
+                    ? [...doc.tags].sort().join(', ')
+                    : '—';
+
+                tbody.innerHTML += `
+                    <tr class="border-b border-slate-700 hover:bg-slate-700/50 transition-colors">
+                        <td class="px-4 py-3 font-medium text-white">${doc.fileName}</td>
+                        <td class="px-4 py-3 font-mono text-xs select-all" title="${doc.ipfsHash}">${shortHash}</td>
+                        <td class="px-4 py-3 text-xs">${date}</td>
+                        <td class="px-4 py-3 text-xs text-slate-300">${tagsDisplay}</td>
+                        <td class="px-4 py-3">
+                            <a href="${IPFS_GATEWAY}${doc.ipfsHash}" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline text-xs bg-blue-400/10 px-2 py-1 rounded">View File</a>
+                        </td>
+                    </tr>
+                `;
+            });
+        }
+
+        function showHistoryError(message) {
+            const tbody = document.getElementById('historyTableBody');
+            const table = document.getElementById('historyTable');
+            const msgDiv = document.getElementById('historyMessage');
+            tbody.innerHTML = '';
+            table.classList.add('hidden');
+            msgDiv.classList.remove('hidden');
+            msgDiv.classList.add('text-red-400');
+            msgDiv.textContent = message;
+        }
+
+        // --- LOAD FULL HISTORY ---
         async function loadHistory() {
             const tbody = document.getElementById('historyTableBody');
-            tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4">Loading history...</td></tr>';
-            
+            const table = document.getElementById('historyTable');
+            const msgDiv = document.getElementById('historyMessage');
+
+            msgDiv.classList.add('hidden');
+            msgDiv.classList.remove('text-red-400');
+            table.classList.remove('hidden');
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4">Loading history...</td></tr>';
+
             try {
                 const response = await fetch(`${API_BASE}/history`);
+                if (!response.ok) throw new Error('Failed to load documents');
                 const documents = await response.json();
-                
-                tbody.innerHTML = ''; // Clear loading text
-                
-                if (documents.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-slate-500">No documents found.</td></tr>';
-                    return;
-                }
-
-                documents.forEach(doc => {
-                    const date = new Date(doc.uploadDate).toLocaleString();
-                    const shortHash = doc.ipfsHash.substring(0, 8) + '...' + doc.ipfsHash.slice(-6);
-                    
-                    const row = `
-                        <tr class="border-b border-slate-700 hover:bg-slate-700/50 transition-colors">
-                            <td class="px-4 py-3 font-medium text-white">${doc.fileName}</td>
-                            <td class="px-4 py-3 font-mono text-xs select-all" title="${doc.ipfsHash}">${shortHash}</td>
-                            <td class="px-4 py-3 text-xs">${date}</td>
-                            <td class="px-4 py-3">
-                                <a href="${IPFS_GATEWAY}${doc.ipfsHash}" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline text-xs bg-blue-400/10 px-2 py-1 rounded">View File</a>
-                            </td>
-                        </tr>
-                    `;
-                    tbody.innerHTML += row;
-                });
+                renderHistory(documents);
             } catch (err) {
-                tbody.innerHTML = `<tr><td colspan="4" class="text-center py-4 text-red-400">Failed to load history.</td></tr>`;
+                showHistoryError('Could not load documents. Please try again.');
             }
+        }
+
+        // --- SEARCH BY NAME ---
+        async function searchByName() {
+            const input = document.getElementById('searchNameInput');
+            const validationMsg = document.getElementById('nameValidationMsg');
+            const clearBtn = document.getElementById('clearSearchBtn');
+            const value = input.value.trim();
+
+            if (!value) {
+                validationMsg.classList.remove('hidden');
+                return;
+            }
+            validationMsg.classList.add('hidden');
+
+            const tbody = document.getElementById('historyTableBody');
+            const table = document.getElementById('historyTable');
+            const msgDiv = document.getElementById('historyMessage');
+            msgDiv.classList.add('hidden');
+            msgDiv.classList.remove('text-red-400');
+            table.classList.remove('hidden');
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4">Searching...</td></tr>';
+
+            clearBtn.classList.remove('hidden');
+
+            try {
+                const response = await fetch(`${API_BASE}/search-name?q=${encodeURIComponent(value)}`);
+                if (!response.ok) throw new Error('Search failed');
+                const documents = await response.json();
+                renderHistory(documents);
+            } catch (err) {
+                showHistoryError('Search failed. Please try again.');
+            }
+        }
+
+        // --- SEARCH BY TAGS ---
+        async function searchByTags() {
+            const input = document.getElementById('searchTagsInput');
+            const validationMsg = document.getElementById('searchValidationMsg');
+            const clearBtn = document.getElementById('clearSearchBtn');
+            const value = input.value.trim();
+
+            // Client-side validation
+            if (!value) {
+                validationMsg.classList.remove('hidden');
+                return;
+            }
+            validationMsg.classList.add('hidden');
+
+            const tbody = document.getElementById('historyTableBody');
+            const table = document.getElementById('historyTable');
+            const msgDiv = document.getElementById('historyMessage');
+            msgDiv.classList.add('hidden');
+            msgDiv.classList.remove('text-red-400');
+            table.classList.remove('hidden');
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4">Searching...</td></tr>';
+
+            clearBtn.classList.remove('hidden');
+
+            try {
+                const encoded = value.split(',')
+                    .map(t => t.trim())
+                    .filter(t => t.length > 0)
+                    .map(encodeURIComponent)
+                    .join(',');
+
+                const response = await fetch(`${API_BASE}/search?tags=${encoded}`);
+                if (!response.ok) throw new Error('Search failed');
+                const documents = await response.json();
+                renderHistory(documents);
+            } catch (err) {
+                showHistoryError('Search failed. Please try again.');
+            }
+        }
+
+        // --- CLEAR SEARCH & REFRESH ---
+        function clearSearchAndRefresh() {
+            document.getElementById('searchNameInput').value = '';
+            document.getElementById('nameValidationMsg').classList.add('hidden');
+            document.getElementById('searchTagsInput').value = '';
+            document.getElementById('searchValidationMsg').classList.add('hidden');
+            document.getElementById('clearSearchBtn').classList.add('hidden');
+            const msgDiv = document.getElementById('historyMessage');
+            msgDiv.classList.remove('text-red-400');
+            loadHistory();
         }
 
         // Load history on page load
